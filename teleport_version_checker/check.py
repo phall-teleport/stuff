@@ -159,7 +159,7 @@ def notify(new: list[str]) -> bool:
         "title": "🆕 New Teleport release detected",
         "description": "\n".join(lines)[:4000],  # Discord embed limit is 4096
         "color": 0x74C0FC,
-        "footer": {"text": "Teleport version checker (hourly)"},
+        "footer": {"text": "Teleport version checker"},
     }
     payload = json.dumps({"embeds": [embed]}, ensure_ascii=False).encode()
     try:
