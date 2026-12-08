@@ -13,6 +13,7 @@ window, like the "install as app" option in Chrome, but native and Chrome-free.
 - Gmail desktop notifications become macOS notifications; clicking one opens the message
 - Attachment downloads go to `~/Downloads` with a completion notification
 - Camera and microphone for Google Meet
+- Printing: Gmail's own Print / Print all buttons and ⌘P show the macOS print panel
 - Registers as a `mailto:` handler (pick it in System Settings > Desktop & Dock > Default email reader)
 - Keyboard shortcuts: ⌘N new message, ⌘R reload, ⌘[ / ⌘] back/forward, ⇧⌘H inbox,
   ⌘= / ⌘- / ⌘0 zoom, ⇧⌘O open in browser, ⇧⌘C copy link
@@ -34,6 +35,7 @@ The bundle is ad-hoc signed, so it runs locally without a developer account.
 - `Sources/Gmail/GmailApp.swift` – SwiftUI entry point and content view
 - `Sources/Gmail/WebViewModel.swift` – WKWebView owner; navigation, popups, downloads, badge
 - `Sources/Gmail/NotificationBridge.swift` – `window.Notification` shim → `UNUserNotificationCenter`
+- `Sources/Gmail/PrintBridge.swift` – `window.print()` shim → `NSPrintOperation`
 - `Sources/Gmail/PopupWindowController.swift` – windows for in-app `window.open`
 - `Sources/Gmail/AppCommands.swift` – menu bar items and shortcuts
 - `Resources/Info.plist`, `Scripts/make-icon.swift`, `Makefile` – packaging

@@ -1,0 +1,65 @@
+name: Teleport version checker
+
+# Hourly new-release watch, modelled on the "watch" mode of
+# gravitational/cve-tracker's CVE scan workflow: list production tags for the
+# Teleport images straight from public ECR and post a 🆕 embed to Discord for
+# any tag not seen before. No scanning — announcement only.
+#
+# Setup: add a repository secret DISCORD_WEBHOOK_URL
+#   (Discord channel → Edit Channel → Integrations → Webhooks → Copy URL).
+on:
+  schedule:
+    - cron: '43 * * * *'   # hourly, same slot cve-tracker uses
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'teleport_version_checker/**'
+      - '.github/workflows/teleport-version-checker.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teleport-version-checker   # never race on the state cache
+
+env:
+  # Space-separated Teleport majors to watch; bump on a new major release.
+  MAJOR_VERSIONS: '18 19'
+  STATE_FILE: teleport_version_checker/state/seen_tags.json
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Fail loudly rather than silently marking new tags as seen with
+      # nowhere to announce them.
+      - name: Require webhook secret
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::error::DISCORD_WEBHOOK_URL secret is not set"
+            exit 1
+          fi
+
+      # Seen-tag state carried between runs. Keyed per run so every run saves;
+      # the prefix restore-key pulls the most recent. actions/cache only saves
+      # when the job succeeds, so a failed Discord post leaves the old state
+      # and the next run retries the announcement. Hourly use keeps the entry
+      # well inside the 7-day eviction window; on a miss, every image is just
+      # re-seeded silently.
+      - name: Seen-tag state
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: teleport_version_checker/state/seen_tags.json
+          key: teleport-seen-tags-${{ github.run_id }}
+          restore-keys: teleport-seen-tags-
+
+      - name: Check for new Teleport releases
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 teleport_version_checker/check.py

@@ -4,7 +4,9 @@ export default defineConfig({
   testDir: './tests',
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  retries: 2, // CVE data fetch is intermittently CORS-blocked by the CDN; failures surface as "flaky"
+  // No retries: the CVE data fetch is intermittently CORS-blocked by the CDN and
+  // retries hid that as "flaky". Pass --retries=2 if you just need a green run.
+  retries: 0,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: 'https://phall-cve-tracker.dhxf198f1wisu.amplifyapp.com',

@@ -29,6 +29,7 @@ export type CorsEvidence = {
   errorText: string | null; // e.g. "net::ERR_FAILED"
   acao: string | null; // access-control-allow-origin
   xCache: string | null; // "Hit from cloudfront" / "Miss from cloudfront"
+  cfCacheStatus: string | null; // Cloudflare layer in front of CloudFront: HIT / MISS / DYNAMIC ...
   age: string | null;
   pop: string | null; // x-amz-cf-pop (which CloudFront edge)
   etag: string | null;
@@ -53,6 +54,10 @@ export async function captureCorsEvidence(page: Page, testInfo: TestInfo, urlPat
   let outcome: CorsEvidence['outcome'] = 'not-seen';
   let corsError: string | null = null;
   let errorText: string | null = null;
+  // Resolved when CDP reports the request finished or failed. Playwright's own
+  // requestfinished can fire first, so record() waits on this before reading outcome.
+  let markSettled = () => {};
+  const settled = new Promise<void>((resolve) => (markSettled = resolve));
 
   cdp.on('Network.requestWillBeSent', (e) => {
     if (requestId || !urlPattern.test(e.request.url)) return;
@@ -76,17 +81,23 @@ export async function captureCorsEvidence(page: Page, testInfo: TestInfo, urlPat
     headers = { ...lower(e.response.headers), ...headers };
   });
   cdp.on('Network.loadingFinished', (e) => {
-    if (e.requestId === requestId) outcome = 'ok';
+    if (e.requestId !== requestId) return;
+    outcome = 'ok';
+    markSettled();
   });
   cdp.on('Network.loadingFailed', (e) => {
     if (e.requestId !== requestId) return;
     errorText = e.errorText;
     corsError = e.corsErrorStatus?.corsError ?? null;
     outcome = corsError ? 'cors-blocked' : 'failed';
+    markSettled();
   });
 
   /** Call after the fetch has settled (or the test is ending) to record it. */
   return async function record(): Promise<CorsEvidence> {
+    if (requestId && outcome === 'not-seen') {
+      await Promise.race([settled, new Promise((r) => setTimeout(r, 5_000))]);
+    }
     const ev: CorsEvidence = {
       at: new Date().toISOString(),
       test: testInfo.title,
@@ -100,6 +111,7 @@ export async function captureCorsEvidence(page: Page, testInfo: TestInfo, urlPat
       errorText,
       acao: headers['access-control-allow-origin'] ?? null,
       xCache: headers['x-cache'] ?? null,
+      cfCacheStatus: headers['cf-cache-status'] ?? null,
       age: headers['age'] ?? null,
       pop: headers['x-amz-cf-pop'] ?? null,
       etag: headers['etag'] ?? null,
@@ -113,7 +125,7 @@ export async function captureCorsEvidence(page: Page, testInfo: TestInfo, urlPat
     mkdirSync(path.dirname(LOG), { recursive: true });
     appendFileSync(LOG, JSON.stringify(ev) + '\n');
     console.log(
-      `[cors] ${ev.outcome.padEnd(12)} acao=${ev.acao ?? '-'} ${ev.xCache ?? '-'} age=${ev.age ?? '-'} pop=${ev.pop ?? '-'}` +
+      `[cors] ${ev.outcome.padEnd(12)} acao=${ev.acao ?? '-'} ${ev.xCache ?? '-'} cf=${ev.cfCacheStatus ?? '-'} age=${ev.age ?? '-'} pop=${ev.pop ?? '-'}` +
         (ev.corsError ? ` corsError=${ev.corsError}` : ''),
     );
     await cdp.detach().catch(() => {});

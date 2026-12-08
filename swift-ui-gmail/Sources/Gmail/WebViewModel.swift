@@ -37,6 +37,9 @@ final class WebViewModel: NSObject, ObservableObject {
     private var scriptReportsUnread = false
     private var popups: [PopupWindowController] = []
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+    /// Web views with a print panel up, and whether the page asked to close meanwhile
+    /// (print views often call `window.close()` right after `window.print()`).
+    private var printing: [ObjectIdentifier: Bool] = [:]
 
     private static let zoomKey = "pageZoom"
 
@@ -57,6 +60,9 @@ final class WebViewModel: NSObject, ObservableObject {
         content.addUserScript(
             WKUserScript(source: UnreadBadgeScript.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
+        content.addUserScript(
+            WKUserScript(source: PrintBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         config.userContentController = content
 
         webView = WKWebView(frame: .zero, configuration: config)
@@ -64,6 +70,7 @@ final class WebViewModel: NSObject, ObservableObject {
 
         content.add(WeakScriptMessageHandler(self), name: NotificationBridge.handlerName)
         content.add(WeakScriptMessageHandler(self), name: UnreadBadgeScript.handlerName)
+        content.add(WeakScriptMessageHandler(self), name: PrintBridge.handlerName)
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -119,6 +126,24 @@ final class WebViewModel: NSObject, ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString((webView.url ?? Self.homeURL).absoluteString, forType: .string)
+    }
+
+    /// Prints whichever Gmail window is frontmost (main window or a popup).
+    func printPage() {
+        let key = NSApp.keyWindow
+        let target = popups.first { $0.window === key }?.webView ?? webView
+        print(target)
+    }
+
+    private func print(_ target: WKWebView) {
+        let id = ObjectIdentifier(target)
+        guard printing[id] == nil else { return }
+        printing[id] = false
+        PrintBridge.print(target) { [weak self, weak target] in
+            guard let self else { return }
+            let closeRequested = self.printing.removeValue(forKey: id) ?? false
+            if closeRequested, let target { self.webViewDidClose(target) }
+        }
     }
 
     func zoom(by delta: Double) {
@@ -349,6 +374,11 @@ extension WebViewModel: WKUIDelegate {
     }
 
     func webViewDidClose(_ webView: WKWebView) {
+        let id = ObjectIdentifier(webView)
+        if printing[id] != nil {
+            printing[id] = true // close once the print panel is dismissed
+            return
+        }
         guard let popup = popup(for: webView) else { return }
         popup.close()
         removePopup(popup)
@@ -499,6 +529,11 @@ extension WebViewModel: WKDownloadDelegate {
 
 extension WebViewModel: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == PrintBridge.handlerName {
+            if let target = message.webView { print(target) }
+            return
+        }
+
         guard let body = message.body as? [String: Any] else { return }
 
         if message.name == UnreadBadgeScript.handlerName {

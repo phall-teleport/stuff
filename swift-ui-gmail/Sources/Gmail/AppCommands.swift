@@ -9,6 +9,11 @@ struct AppCommands: Commands {
                 .keyboardShortcut("n")
         }
 
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { model.printPage() }
+                .keyboardShortcut("p")
+        }
+
         CommandMenu("Navigate") {
             Button("Back") { model.goBack() }
                 .keyboardShortcut("[")
