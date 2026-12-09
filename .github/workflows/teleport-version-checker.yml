@@ -16,7 +16,6 @@ on:
       timezone: America/Los_Angeles
     - cron: '0 5,23 * * *'   # off hours
       timezone: America/Los_Angeles
-    - cron: '*/5 * * * *'    # TEMP: diagnose schedules never firing; remove
   workflow_dispatch:
   push:
     branches: [main]
