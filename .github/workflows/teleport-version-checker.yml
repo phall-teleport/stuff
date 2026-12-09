@@ -1,6 +1,6 @@
 name: Teleport version checker
 
-# Hourly new-release watch, modelled on the "watch" mode of
+# New-release watch (schedule below), modelled on the "watch" mode of
 # gravitational/cve-tracker's CVE scan workflow: list production tags for the
 # Teleport images straight from public ECR and post a 🆕 embed to Discord for
 # any tag not seen before. No scanning — announcement only.
@@ -8,8 +8,14 @@ name: Teleport version checker
 # Setup: add a repository secret DISCORD_WEBHOOK_URL
 #   (Discord channel → Edit Channel → Integrations → Webhooks → Copy URL).
 on:
+  # Pacific time (DST-aware). Hourly 8am-5pm; every 6h outside that.
+  # Off-hours runs at 23:00 and 05:00 keep the gaps at 6h, 6h, then 3h
+  # into the 8am start.
   schedule:
-    - cron: '43 * * * *'   # hourly, same slot cve-tracker uses
+    - cron: '0 8-17 * * *'   # business hours: 8:00 ... 17:00
+      timezone: America/Los_Angeles
+    - cron: '0 5,23 * * *'   # off hours
+      timezone: America/Los_Angeles
   workflow_dispatch:
   push:
     branches: [main]
