@@ -1,0 +1,17 @@
+name: Schedule probe
+
+# TEMP: checks whether GitHub fires plain-UTC schedules for this repo at all
+# (no timezone: key). Delete once teleport-version-checker's schedule works.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "schedule fired at $(date -u)"
