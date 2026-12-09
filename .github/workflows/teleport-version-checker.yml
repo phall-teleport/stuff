@@ -1,22 +1,35 @@
 name: Teleport version checker
 
-# New-release watch (schedule below), modelled on the "watch" mode of
-# gravitational/cve-tracker's CVE scan workflow: list production tags for the
-# Teleport images straight from public ECR and post a 🆕 embed to Discord for
-# any tag not seen before. No scanning — announcement only.
+# New-release watch, modelled on the "watch" mode of gravitational/cve-tracker's
+# CVE scan workflow: list production tags for the Teleport images straight from
+# public ECR and post a 🆕 embed to Discord for any tag not seen before.
+# No scanning — announcement only.
+#
+# Schedule (America/Los_Angeles, DST-aware): hourly 08:00-17:00, plus 23:00 and
+# 05:00. Defined in teleport_version_checker/slots.py.
+#
+# GitHub's `schedule:` trigger has never fired for this repo (not even a plain
+# */5 probe), so the workflow keeps itself running: after every run the `chain`
+# job sleeps until the next slot and re-dispatches this workflow. GITHUB_TOKEN
+# may trigger workflow_dispatch (one of the documented exceptions to its
+# no-recursion rule). `chain` cancels any older sleeper, so there is only ever
+# one chain; any push or manual run (re)starts it. The cron entries stay as a
+# backup in case GitHub's scheduler starts working — they just reset the chain.
 #
 # Setup: add a repository secret DISCORD_WEBHOOK_URL
 #   (Discord channel → Edit Channel → Integrations → Webhooks → Copy URL).
 on:
-  # Pacific time (DST-aware). Hourly 8am-5pm; every 6h outside that.
-  # Off-hours runs at 23:00 and 05:00 keep the gaps at 6h, 6h, then 3h
-  # into the 8am start.
   schedule:
-    - cron: '0 8-17 * * *'   # business hours: 8:00 ... 17:00
+    - cron: '0 8-17 * * *'
       timezone: America/Los_Angeles
-    - cron: '0 5,23 * * *'   # off hours
+    - cron: '0 5,23 * * *'
       timezone: America/Los_Angeles
   workflow_dispatch:
+    inputs:
+      chained:
+        description: 'Internal: set by the self-reschedule chain'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -26,18 +39,40 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: teleport-version-checker   # never race on the state cache
-
 env:
   # Space-separated Teleport majors to watch; bump on a new major release.
   MAJOR_VERSIONS: '18 19'
   STATE_FILE: teleport_version_checker/state/seen_tags.json
 
 jobs:
+  # Chain wake-ups that land between slots (the sleep is capped to fit the 6h
+  # job limit) skip the check and just reschedule. Every other trigger checks.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: due
+        env:
+          EVENT: ${{ github.event_name }}
+          CHAINED: ${{ inputs.chained }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] && [ "$CHAINED" = true ]; then
+            due=$(python3 teleport_version_checker/slots.py due)
+          else
+            due=true
+          fi
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+
   check:
+    needs: gate
+    if: needs.gate.outputs.due == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: teleport-version-checker-check   # never race on the state cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -55,9 +90,9 @@ jobs:
       # Seen-tag state carried between runs. Keyed per run so every run saves;
       # the prefix restore-key pulls the most recent. actions/cache only saves
       # when the job succeeds, so a failed Discord post leaves the old state
-      # and the next run retries the announcement. Hourly use keeps the entry
-      # well inside the 7-day eviction window; on a miss, every image is just
-      # re-seeded silently.
+      # and the next run retries the announcement. Runs every few hours keep
+      # the entry well inside the 7-day eviction window; on a miss, every image
+      # is just re-seeded silently.
       - name: Seen-tag state
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -69,3 +104,27 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python3 teleport_version_checker/check.py
+
+  # Sleep until the next slot, then dispatch the next run. Runs whether the
+  # check passed, failed or was skipped, so one bad run can't break the chain.
+  chain:
+    needs: [gate, check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 350   # slots.py caps the sleep at 5h40m
+    permissions:
+      actions: write
+    concurrency:
+      group: teleport-version-checker-chain
+      cancel-in-progress: true   # newest run owns the chain
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Sleep until next slot
+        run: |
+          secs=$(python3 teleport_version_checker/slots.py sleep)
+          echo "Sleeping ${secs}s; next dispatch ~$(TZ=America/Los_Angeles date -d "+${secs} seconds" '+%a %H:%M %Z')"
+          sleep "$secs"
+      - name: Dispatch next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run teleport-version-checker.yml --repo "$GITHUB_REPOSITORY" --ref main -f chained=true
