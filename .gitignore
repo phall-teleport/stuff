@@ -3,3 +3,4 @@
 .claude/
 random_stuff/
 teleport_version_checker/state/
+__pycache__/
