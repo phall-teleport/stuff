@@ -142,18 +142,39 @@ def _version_key(tag: str) -> tuple[int, ...]:
     return tuple(int(p) for p in tag.lstrip("v").split(".") if p.isdigit())
 
 
+def _release_url(tag: str) -> str | None:
+    """Return the GitHub release page for *tag*, or None if it doesn't exist.
+
+    Enterprise-only builds (e.g. 18.11.16) land on ECR with no public GitHub
+    release, so linking blindly would 404. A HEAD on the github.com page (not
+    the API) avoids the 60/hour unauthenticated API rate limit. Any error is
+    treated as "no link" — the announcement matters more than the link.
+    """
+    url = f"https://github.com/gravitational/teleport/releases/tag/v{tag.lstrip('v')}"
+    try:
+        status, _, _ = _https("HEAD", url)
+    except OSError:
+        return None
+    return url if status == 200 else None
+
+
 def notify(new: list[str]) -> bool:
     webhook = os.environ.get("DISCORD_WEBHOOK_URL")
     if not webhook:
         print("DISCORD_WEBHOOK_URL not set; skipping notification.")
         return True
 
+    # One lookup per version, not per image (a release lands on all four).
+    releases = {tag: _release_url(tag) for tag in {t.rpartition(":")[2] for t in new}}
+
     lines = []
     for t in new:
         repo, _, tag = t.rpartition(":")
         image = repo.split("/")[-1]
-        release = f"https://github.com/gravitational/teleport/releases/tag/v{tag.lstrip('v')}"
-        lines.append(f"🆕 **{image}:{tag}** — [release notes]({release})")
+        line = f"🆕 **{image}:{tag}**"
+        if releases[tag]:
+            line += f" — [release notes]({releases[tag]})"
+        lines.append(line)
 
     embed = {
         "title": "🆕 New Teleport release detected",
