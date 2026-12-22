@@ -46,7 +46,7 @@ DEFAULT_IMAGES = " ".join(
         "teleport-plugin-event-handler",
     )
 )
-PRODUCTION_TAG = re.compile(r"^v?[0-9]+\.[0-9.]+$")  # same rule as cve-tracker
+PRODUCTION_TAG = re.compile(r"^v?[0-9]+\.[0-9]+\.[0-9]+$")
 USER_AGENT = "teleport-version-checker/1.0"
 TIMEOUT = 20
 
